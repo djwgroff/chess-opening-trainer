@@ -1,10 +1,105 @@
 ﻿<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#f8f7f3"><title>Opening Atlas · Repertoire studio</title></head>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>Chess Opening Trainer</title>
+  <script>
+    try {
+      if (localStorage.getItem('chess-opening-trainer.theme') === 'light') {
+        document.documentElement.dataset.theme = 'light'
+      }
+    } catch { /* The dark default also works without local storage. */ }
+  </script>
+</head>
 <body>
-<header><div class="shell top"><b class="brand"><span class="mark">♞</span> Opening Atlas</b><span class="nav">Repertoires</span><span class="status" id="status" role="status">Local workspace</span></div></header>
-<main class="shell"><div class="heading"><div><h1>Repertoire studio</h1><p>Build your openings, one variation at a time.</p></div><button id="new" class="primary">＋ New repertoire</button></div>
-<div class="workspace"><section class="panel boardpanel"><div class="panelhead"><h2>Analysis board</h2><button id="flip" title="Flip board" aria-label="Flip board">⇅ Flip</button></div><div id="board"></div><div class="boardfoot"><span id="turn"></span><div class="controls"><button id="start" aria-label="Starting position">|‹</button><button id="back" aria-label="Previous move">‹</button><button id="forward" aria-label="Next move">›</button><button id="end" aria-label="Last move">›|</button></div></div></section>
-<aside class="panel"><div class="panelhead"><h2>Repertoire</h2><span class="small">Library</span></div><div class="details"><label for="library">Active repertoire</label><select id="library"></select><div class="buttons"><button id="rename">Rename</button><button id="delete">Delete</button></div></div><div class="details tree"><div class="row"><h2>Move tree</h2><span id="count" class="small"></span></div><p>Play a move to add it to this position.</p><div id="moves"></div><button id="prune" class="prune">Remove selected move</button></div><div class="transfer"><button id="import">↑ Import PGN</button><button id="export">↓ Export PGN</button></div></aside></div><p id="message" role="status"></p></main>
-<dialog id="dialog"><form method="dialog"><h2 id="dialogTitle"></h2><div id="fields"></div><p id="error" role="alert"></p><div class="actions"><button value="cancel" formnovalidate>Cancel</button><button id="confirm" class="primary" value="ok">Save</button></div></form></dialog>
-<script type="module" src="/src/main.ts"></script></body></html>
-
+  <header>
+    <div class="shell toolbar">
+      <h1>Chess Opening Trainer</h1>
+      <button id="theme" type="button">
+        <span class="theme-symbol" aria-hidden="true"></span>
+        <span id="theme-label">Switch to light theme</span>
+      </button>
+    </div>
+  </header>
+  <main class="shell workspace">
+    <section class="board-column" aria-label="Analysis board">
+      <div id="board"></div>
+      <div class="board-tools">
+        <span id="turn" role="status"></span>
+        <nav class="navigation" aria-label="Move navigation">
+          <button id="start" title="Starting position" aria-label="Starting position">|‹</button>
+          <button id="back" title="Previous move" aria-label="Previous move">‹</button>
+          <button id="forward" title="Next move" aria-label="Next move">›</button>
+          <button id="end" title="Last move" aria-label="Last move">›|</button>
+        </nav>
+        <button id="flip">Flip board</button>
+      </div>
+    </section>
+    <aside id="editor" aria-label="Repertoire editor">
+      <div class="library">
+        <label for="library">Repertoire</label>
+        <select id="library"></select>
+        <div class="controls">
+          <button id="practice">Practice repertoire</button>
+          <button id="resume" hidden>Resume last drill</button>
+        </div>
+      </div>
+      <section aria-labelledby="tree-heading">
+        <div class="section-heading">
+          <h2 id="tree-heading">Move tree</h2>
+          <span id="count"></span>
+        </div>
+        <div id="moves"></div>
+        <button id="prune">Remove selected move</button>
+      </section>
+      <section class="edit" aria-labelledby="edit-heading">
+        <h2 id="edit-heading">Edit repertoire</h2>
+        <div class="controls">
+          <button id="new">New repertoire</button>
+          <button id="rename">Rename</button>
+          <button id="delete">Delete</button>
+        </div>
+        <div class="controls">
+          <button id="import">Import PGN</button>
+          <button id="export">Export PGN</button>
+        </div>
+        <span id="status" role="status"></span>
+      </section>
+      <p id="message" role="status"></p>
+    </aside>
+    <aside id="drill" aria-labelledby="drill-title" hidden>
+      <section>
+        <h2 id="drill-title">Practice</h2>
+        <p id="drill-book"></p>
+      </section>
+      <section aria-live="polite">
+        <p id="feedback"></p>
+        <p id="accuracy"></p>
+        <div id="review"></div>
+      </section>
+      <div class="controls">
+        <button id="hint">Hint</button>
+        <button id="follow" hidden>Follow saved branch</button>
+        <button id="retry" hidden>Retry selected line</button>
+        <button id="finish">Finish drill</button>
+        <button id="leave">Back to editor</button>
+      </div>
+      <p id="drill-error" role="alert"></p>
+    </aside>
+  </main>
+  <dialog id="dialog" aria-labelledby="dialogTitle">
+    <form method="dialog">
+      <h2 id="dialogTitle"></h2>
+      <div id="fields"></div>
+      <p id="error" role="alert"></p>
+      <div class="actions">
+        <button value="cancel" formnovalidate>Cancel</button>
+        <button id="confirm" value="ok">Save</button>
+      </div>
+    </form>
+  </dialog>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
