@@ -51,7 +51,7 @@
           <h2 id="tree-heading">Move tree</h2>
           <span id="count"></span>
         </div>
-        <div id="moves"></div>
+        <div id="moves" tabindex="0" aria-label="Move tree. Use Left and Right arrow keys to navigate."></div>
         <button id="prune">Remove selected move</button>
       </section>
       <section class="edit" aria-labelledby="edit-heading">
@@ -76,11 +76,22 @@
       </section>
       <section aria-live="polite">
         <p id="feedback"></p>
+        <p id="assessment"></p>
+        <div id="inspect-line" hidden>
+          <p id="continuation"></p>
+          <div class="controls">
+            <button id="line-back">Previous ply</button>
+            <button id="line-next">Next ply</button>
+            <button id="line-return">Return to drill</button>
+          </div>
+        </div>
         <p id="accuracy"></p>
         <div id="review"></div>
       </section>
       <div class="controls">
         <button id="hint">Hint</button>
+        <button id="engine-retry" hidden>Retry analysis</button>
+        <button id="add-response" hidden>Add a response</button>
         <button id="follow" hidden>Follow saved branch</button>
         <button id="retry" hidden>Retry selected line</button>
         <button id="finish">Finish drill</button>

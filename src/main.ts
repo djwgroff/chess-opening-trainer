@@ -59,6 +59,52 @@ let game = new Chess()
 const progressKey = 'chess-opening-trainer.practice.v1'
 let drill: Practice | undefined
 let practicing = false
+let job: AbortController | undefined
+let engineMessage = ''
+let engineFailed = false
+let continuation: { moves: string[]; positions: string[]; step: number } | undefined
+function resetEngine() {
+  job?.abort()
+  job = undefined
+  engineMessage = ''
+  engineFailed = false
+  continuation = undefined
+}
+
+async function runEngine(owner: Practice) {
+  const s = owner.state
+  const { fen, candidate } = s
+  const task = new AbortController()
+  job = task
+  try {
+    const { analyze, assess } = await import('./engine')
+    const { best, played } = await analyze(fen, candidate, task.signal)
+    if (task.signal.aborted || drill !== owner || !practicing || s.fen !== fen) return
+    if (!candidate) {
+      owner.engineReply(best.move)
+      resetEngine()
+      savePractice()
+      return
+    }
+    const game = new Chess(fen)
+    const moves: string[] = []
+    const positions = [fen]
+    for (const uci of played.pv) {
+      moves.push(game.move(uci).san)
+      positions.push(game.fen())
+    }
+    const mateInOne = moves[1]?.endsWith('#')
+    const bestSan = new Chess(fen).move(best.move).san
+    engineMessage = 'Stockfish: ' + assess(best.score, played.score) + '. Best move: ' + bestSan + '.'
+    if (mateInOne) engineMessage += ' ' + moves[0] + ' allows mate in one.'
+    continuation = { moves, positions, step: 0 }
+  } catch {
+    if (task.signal.aborted) return
+    engineFailed = true
+    engineMessage = 'Stockfish analysis is unavailable.'
+  }
+  if (!task.signal.aborted) { job = undefined; render() }
+}
 try {
   const raw = localStorage.getItem(progressKey)
   if (raw) {
@@ -83,6 +129,7 @@ function played(from: Key, to: Key) {
   } else commit()
   function commit(promotion?: PieceSymbol) {
     if (practicing && drill) {
+      resetEngine()
       drill.play({ from, to, promotion })
       savePractice()
       return
@@ -99,10 +146,53 @@ function played(from: Key, to: Key) {
 
 const picker = el<HTMLSelectElement>('library')
 let currentChildren: Branch[] = []
+let arrowNavigating = false
+let arrowDelay: number | undefined
+let arrowRepeat: number | undefined
+function navigateArrow(key: 'ArrowLeft' | 'ArrowRight') {
+  if (practicing || el<HTMLDialogElement>('dialog').open) return false
+  const focused = document.activeElement
+  if (focused instanceof HTMLElement && focused.closest('input, select, textarea, [contenteditable="true"]')) return false
+  let next = path
+  if (key === 'ArrowLeft') next = path.slice(0, -1)
+  else {
+    let children = active()?.children ?? []
+    for (const san of path) children = children.find(node => node.san === san)?.children ?? []
+    if (!children.length) return false
+    next = [...path, children[0].san]
+  }
+  if (next.length === path.length && next.every((move, i) => move === path[i])) return false
+  arrowNavigating = true
+  path = next
+  render()
+  requestAnimationFrame(() => { arrowNavigating = false })
+  return true
+}
+document.addEventListener('keydown', event => {
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+  event.preventDefault()
+  if (!navigateArrow(event.key)) return
+  if (!event.repeat) {
+    window.clearTimeout(arrowDelay)
+    window.clearInterval(arrowRepeat)
+    arrowDelay = window.setTimeout(() => {
+      arrowRepeat = window.setInterval(() => navigateArrow(event.key as 'ArrowLeft' | 'ArrowRight'), 55)
+    }, 350)
+  }
+})
+document.addEventListener('keyup', event => {
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+  window.clearTimeout(arrowDelay)
+  window.clearInterval(arrowRepeat)
+})
+window.addEventListener('blur', () => {
+  window.clearTimeout(arrowDelay)
+  window.clearInterval(arrowRepeat)
+})
 function render() {
   const book = active()
   const session = practicing ? drill?.state : undefined
-  game = session ? new Chess(session.fen) : new Chess()
+  game = session ? new Chess(continuation?.positions[continuation.step] ?? session.fen) : new Chess()
   currentChildren = book?.children ?? []
   let last: [Key, Key] | undefined
   for (const san of session ? [] : path) {
@@ -117,7 +207,7 @@ function render() {
     squares.push(move.to)
     dests.set(move.from, squares)
   }
-  const canPlay = session ? !session.done && !session.pending : !!book
+  const canPlay = session ? !session.done && !session.pending && !drill!.engineTurn && !drill!.needsResponse && !continuation?.step : !!book
   board.set({ fen: game.fen(), orientation: session?.color ?? (flipped ? 'black' : 'white'), turnColor: color, lastMove: last, check: game.isCheck(), movable: { color: canPlay ? color : undefined, dests: canPlay ? dests : new Map() } })
   el('editor').hidden = !!session
   el('drill').hidden = !session
@@ -141,30 +231,79 @@ function render() {
   const moves = el('moves')
   moves.replaceChildren()
   let lines = 0
-  function visit(children: Branch[], prefix: string[], indent: number) {
-    children.forEach((node, index) => {
-      const line = [...prefix, node.san]
-      const button = document.createElement('button')
-      const branch = indent + Number(index > 0)
-      button.className = 'move'
-      if (line.length === path.length && line.every((v,i) => v === path[i])) button.setAttribute('aria-current', 'step')
-      button.style.paddingLeft = (12 + Math.min(branch, 7) * 14) + 'px'
-      const number = document.createElement('span')
-      number.className = 'move-number'
-      number.textContent = (index ? '↳ ' : '') + Math.ceil(line.length / 2) + (line.length % 2 ? '.' : '…')
-      button.append(number, ' ' + node.san)
-      button.onclick = () => {
-        path = line.slice()
-        render()
-        moves.querySelector<HTMLButtonElement>('[aria-current]')?.focus({ preventScroll: true })
-      }
-      moves.append(button)
-      if (!node.children.length) lines++
-      visit(node.children, line, branch)
-    })
+  const part = (tag: string, className: string, text = '') => {
+    const element = document.createElement(tag)
+    element.className = className
+    element.textContent = text
+    return element
   }
-  visit(book?.children ?? [], [], 0)
-  const current = moves.querySelector<HTMLElement>('[aria-current]')
+  function moveButton(node: Branch, line: string[], numbered: boolean) {
+    const button = document.createElement('button')
+    button.className = 'move'
+    button.tabIndex = 0
+    if (line.length === path.length && line.every((v,i) => v === path[i])) button.setAttribute('aria-current', 'step')
+    const number = Math.ceil(line.length / 2) + (line.length % 2 ? '.' : '…')
+    button.setAttribute('aria-label', number + ' ' + node.san)
+    if (numbered) button.append(part('span', 'move-number', number))
+    button.append(node.san)
+    button.onclick = () => {
+      path = line.slice()
+      render()
+      moves.querySelector<HTMLButtonElement>('[aria-current]')?.focus({ preventScroll: true })
+    }
+    button.dataset.path = JSON.stringify(line)
+    if (!node.children.length) lines++
+    return button
+  }
+  // A side line, written inline. Its own alternatives follow in brackets.
+  function writeVariation(box: HTMLElement, start: Branch, prefix: string[]) {
+    let node: Branch | undefined = start
+    let others: Branch[] = []
+    let line = prefix
+    let interrupted = true
+    while (node) {
+      line = [...line, node.san]
+      box.append(moveButton(node, line, interrupted || line.length % 2 === 1))
+      for (const other of others) {
+        const nested = part('span', 'sub-variation')
+        writeVariation(nested, other, line.slice(0, -1))
+        box.append(nested)
+      }
+      interrupted = others.length > 0
+      others = node.children.slice(1)
+      node = node.children[0]
+    }
+  }
+  // Main line: number, White, Black. Side lines sit below the move they replace.
+  let children = book?.children ?? []
+  let prefix: string[] = []
+  let row: HTMLElement | undefined
+  while (children.length) {
+    const [main, ...others] = children
+    const line = [...prefix, main.san]
+    const white = line.length % 2 === 1
+    if (white || !row) {
+      row = part('div', 'move-row')
+      row.append(part('span', 'move-index', String(Math.ceil(line.length / 2))))
+      if (!white) row.append(part('span', 'move-gap', '…'))
+      moves.append(row)
+    }
+    row.append(moveButton(main, line, false))
+    if (others.length) {
+      if (white && main.children.length) row.append(part('span', 'move-gap', '…'))
+      const block = part('div', 'variation-block')
+      for (const other of others) {
+        const variation = part('div', 'variation-line')
+        writeVariation(variation, other, prefix)
+        block.append(variation)
+      }
+      moves.append(block)
+      row = undefined
+    }
+    prefix = line
+    children = main.children
+  }
+  const current = arrowNavigating ? null : moves.querySelector<HTMLElement>('[aria-current]')
   if (current) {
     const item = current.getBoundingClientRect()
     const list = moves.getBoundingClientRect()
@@ -233,10 +372,25 @@ click('prune', () => modal('Remove ' + path.at(-1) + '?', '<p>This removes the s
 }))
 function renderPractice() {
   const s = drill!.state
+  const gap = drill!.needsResponse
+  const thinking = drill!.engineTurn
+  const needsEngine = !s.done && (!!s.candidate || thinking)
+  if (needsEngine && !job && !engineMessage) void runEngine(drill!)
+  el('assessment').textContent = engineMessage || (job ? 'Stockfish is thinking…' : '')
+  el('engine-retry').hidden = !engineFailed
+  el('inspect-line').hidden = !continuation
+  if (continuation) {
+    const { moves, step } = continuation
+    el('continuation').textContent = 'Line: ' + moves.join(' ') + (step ? ' · Viewing ' + moves[step - 1] : '')
+    el<HTMLButtonElement>('line-back').disabled = !step
+    el<HTMLButtonElement>('line-next').disabled = step >= moves.length
+  }
+  el('add-response').hidden = !gap || !books.some(b => b.id === s.engine?.bookId)
   el('drill-title').textContent = s.done ? 'Drill complete' : s.reviewing ? 'Position review' : 'Practice'
-  el('drill-book').textContent = s.name + ' · Playing ' + s.color
-  el('feedback').textContent = s.feedback || (s.done ? '' : 'Play your move.')
-  el('hint').hidden = s.done || !!s.pending
+  el('drill-book').textContent = s.name + ' · Playing ' + s.color + (s.engine ? ' against Stockfish' : '')
+  el('feedback').textContent = gap ? 'No response saved here. This position is unscored.' : s.feedback || (s.done || thinking ? '' : 'Play your move.')
+  el('hint').hidden = s.done || !!s.pending || thinking || gap || !!continuation?.step
+  el('finish').textContent = gap ? 'End drill' : 'Finish drill'
   el('finish').hidden = s.done
   el('follow').hidden = el('retry').hidden = !s.pending
   const review = el('review')
@@ -261,13 +415,20 @@ click('practice', () => {
   const book = active()!
   const lines = variations(book.children)
   modal('Practice ' + book.name,
-    '<label>Your color<select id="practice-color"><option value="white">White</option><option value="black">Black</option></select></label><fieldset id="variations"><legend>Variations to drill</legend></fieldset>',
+    '<label>Your color<select id="practice-color"><option value="white">White</option><option value="black">Black</option></select></label><label>Opponent<select id="opponent"><option value="lines">Selected variations</option><option value="engine">Stockfish</option></select></label><fieldset id="variations"><legend>Variations to drill</legend></fieldset>',
     'Start drill', () => {
       const selected = [...el('variations').querySelectorAll<HTMLInputElement>('input:checked')].map(box => Number(box.value))
-      drill = Practice.start(book.name, el<HTMLSelectElement>('practice-color').value as 'white' | 'black', lines, selected)
+      const engine = el<HTMLSelectElement>('opponent').value === 'engine'
+      drill = Practice.start(book.name, el<HTMLSelectElement>('practice-color').value as 'white' | 'black', lines,
+        engine ? lines.map((_, i) => i) : selected, engine ? book.id : undefined)
+      resetEngine()
+      if (engine) save()
       practicing = true
       savePractice()
     })
+  el<HTMLSelectElement>('opponent').onchange = event => {
+    el('variations').hidden = (event.target as HTMLSelectElement).value === 'engine'
+  }
   lines.forEach((line, i) => {
     const label = document.createElement('label')
     const box = document.createElement('input')
@@ -287,8 +448,31 @@ click('retry', () => {
   savePractice()
 })
 click('finish', () => {
-  Object.assign(drill!.state, { done: true, pending: '', feedback: '' })
+  resetEngine()
+  Object.assign(drill!.state, { done: true, pending: '', candidate: undefined, feedback: '' })
   savePractice()
 })
-click('leave', () => { practicing = false; savePractice() })
+click('leave', () => { resetEngine(); practicing = false; savePractice() })
 click('resume', () => { practicing = true; savePractice() })
+click('engine-retry', () => { resetEngine(); render() })
+click('line-back', () => { continuation!.step--; render() })
+click('line-next', () => { continuation!.step++; render() })
+click('line-return', () => {
+  resetEngine()
+  delete drill!.state.candidate
+  savePractice()
+})
+click('add-response', () => {
+  const engine = drill!.state.engine!
+  const book = books.find(b => b.id === engine.bookId)
+  if (!book || !drill!.needsResponse) return
+  selected = book.id
+  path = [...engine.history]
+  flipped = drill!.state.color === 'black'
+  addLine(book.children, path)
+  drill!.state.done = true
+  practicing = false
+  resetEngine()
+  save()
+  savePractice()
+})

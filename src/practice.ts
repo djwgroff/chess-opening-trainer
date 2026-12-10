@@ -12,6 +12,8 @@ type Cursor = { line: number; ply: number }
 type Position = { fen: string; choices: Cursor[] }
 type Attempt = Position & { correct: boolean }
 export interface Drill extends Position {
+  engine?: { bookId: string; history: string[] }
+  candidate?: string
   name: string
   color: 'white' | 'black'
   lines: string[][]
@@ -42,10 +44,11 @@ export class Practice {
     })
   }
 
-  static start(name: string, color: Drill['color'], lines: string[][], selected: number[]) {
+  static start(name: string, color: Drill['color'], lines: string[][], selected: number[], engineBookId?: string) {
     const choices = selected.map(line => ({ line, ply: 0 }))
     if (!choices.length) throw Error('Select at least one variation.')
     const drill = new Practice({ name, color, lines, choices, fen: new Chess().fen(), attempts: [],
+      engine: engineBookId ? { bookId: engineBookId, history: [] } : undefined,
       counted: false, done: false, reviewing: false, pending: '', feedback: '' })
     drill.opponent()
     return drill
@@ -58,9 +61,11 @@ export class Practice {
     const game = new Chess(s.fen)
     game.move(move)
     s.fen = game.fen()
+    if (s.engine && !s.reviewing) s.engine.history.push(move)
     s.choices = options.filter(c => this.moveAt(c) === move)
       .map(c => ({ ...c, ply: c.ply + 1 })).filter(c => this.moveAt(c))
-    s.done = s.reviewing || !s.choices.length
+    if (s.engine) s.choices = this.index.get(key(s.fen)) ?? []
+    s.done = s.reviewing || (s.engine ? game.isGameOver() : !s.choices.length)
     s.counted = false
     s.pending = ''
     s.feedback = ''
@@ -68,9 +73,25 @@ export class Practice {
 
   private opponent() {
     const s = this.state
-    if (s.done || new Chess(s.fen).turn() === s.color[0]) return
+    if (s.engine || s.done || new Chess(s.fen).turn() === s.color[0]) return
     const moves = [...new Set(s.choices.map(c => this.moveAt(c)))]
     this.advance(moves[Math.floor(Math.random() * moves.length)], s.choices)
+  }
+
+  get engineTurn() {
+    const s = this.state
+    return !!s.engine && !s.done && new Chess(s.fen).turn() !== s.color[0]
+  }
+
+  get needsResponse() {
+    const s = this.state
+    return !!s.engine && !s.done && !this.engineTurn && !s.choices.length
+  }
+
+  engineReply(uci: string) {
+    if (!this.engineTurn) return
+    const game = new Chess(this.state.fen)
+    this.advance(game.move(uci).san, [])
   }
 
   private record(correct: boolean) {
@@ -81,9 +102,10 @@ export class Practice {
 
   play(input: { from: string; to: string; promotion?: string } | string) {
     const s = this.state
-    if (s.done || s.pending) return
+    if (s.done || s.pending || this.needsResponse || this.engineTurn) return
     let move: string
     try { move = new Chess(s.fen).move(input).san } catch { return }
+    delete s.candidate
     const saved = this.index.get(key(s.fen)) ?? []
     this.record(saved.some(c => this.moveAt(c) === move))
     if (s.choices.some(c => this.moveAt(c) === move)) {
@@ -92,7 +114,11 @@ export class Practice {
     } else if (saved.some(c => this.moveAt(c) === move)) {
       s.pending = move
       s.feedback = move + ' is saved in this repertoire. Follow it or retry your selected line.'
-    } else s.feedback = move + ' is outside your repertoire. Try again.'
+    } else {
+      const played = new Chess(s.fen).move(move)
+      s.candidate = played.from + played.to + (played.promotion ?? '')
+      s.feedback = move + ' is outside your repertoire. Recall miss.'
+    }
   }
 
   follow() {
@@ -103,7 +129,7 @@ export class Practice {
   }
 
   hint() {
-    if (this.state.done || this.state.pending) return
+    if (this.state.done || this.state.pending || this.engineTurn || this.needsResponse) return
     this.record(false)
     this.state.feedback = 'Try ' + this.moveAt(this.state.choices[0]) + '.'
   }
@@ -112,6 +138,6 @@ export class Practice {
     const s = this.state
     const attempt = s.attempts[index]
     Object.assign(s, { fen: attempt.fen, choices: attempt.choices, reviewing: true, done: false,
-      counted: false, pending: '', feedback: 'Retry this position.' })
+      counted: false, pending: '', candidate: undefined, feedback: 'Retry this position.' })
   }
 }

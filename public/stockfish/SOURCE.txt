@@ -1,0 +1,4 @@
+﻿Stockfish.js 16, single-threaded WebAssembly browser build, distributed under GPLv3.
+Unmodified files from https://github.com/nmrugg/stockfish.js/tree/v16.0.0/src
+Corresponding source and build scripts: https://github.com/nmrugg/stockfish.js/tree/v16.0.0
+The trainer selects classical evaluation to avoid downloading an additional neural network.
