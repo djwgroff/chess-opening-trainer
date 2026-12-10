@@ -1,8 +1,8 @@
-﻿import { Chess, type Square, type PieceSymbol } from 'chess.js'
-import { Chessground } from 'chessground'
-import type { Key } from 'chessground/types'
-import 'chessground/assets/chessground.base.css'
-import 'chessground/assets/chessground.cburnett.css'
+import { Chess, type Square, type PieceSymbol } from 'chess.js'
+import { Chessground } from '@lichess-org/chessground'
+import type { Key } from '@lichess-org/chessground/types'
+import '@lichess-org/chessground/assets/chessground.base.css'
+import '@lichess-org/chessground/assets/chessground.cburnett.css'
 import './style.css'
 import { addLine, newBook, exportPgn, importPgn, type Book, type Branch } from './book'
 
