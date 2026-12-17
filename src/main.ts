@@ -170,8 +170,8 @@ function navigateArrow(key: 'ArrowLeft' | 'ArrowRight') {
 }
 document.addEventListener('keydown', event => {
   if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
-  event.preventDefault()
   if (!navigateArrow(event.key)) return
+  event.preventDefault()
   if (!event.repeat) {
     window.clearTimeout(arrowDelay)
     window.clearInterval(arrowRepeat)
